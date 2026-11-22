@@ -1,0 +1,9 @@
+[
+  {
+    "modid": "invhud2gtnh",
+    "name": "InvHUD2GTNH",
+    "description": "A compact, client-side inventory overlay for Minecraft 1.7.10 and GTNH.",
+    "version": "${version}",
+    "mcversion": "1.7.10"
+  }
+]
