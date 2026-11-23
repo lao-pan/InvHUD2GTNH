@@ -5,6 +5,7 @@ final class InventoryLayout {
     static final int CELL = 18;
     static final int NORMAL = 10000;
     private static final int EDGE = 6;
+    private static final int SNAP = 6;
 
     final int x, y, w, h;
     final float scale;
@@ -27,11 +28,21 @@ final class InventoryLayout {
         return mx >= x - 3 && mx < x + w + 3 && my >= y - 3 && my < y + h + 3;
     }
 
-    int anchorX(int target, int current) { return anchor(target, roomX, current); }
-    int anchorY(int target, int current) { return anchor(target, roomY, current); }
+    int anchorX(int target, int current, boolean snap) { return anchor(target, roomX, current, snap); }
+    int anchorY(int target, int current, boolean snap) { return anchor(target, roomY, current, snap); }
 
-    private static int anchor(int target, int room, int current) {
-        return room == 0 ? current : Math.max(0, Math.min(NORMAL, Math.round((target - EDGE) * (float) NORMAL / room)));
+    private static int anchor(int target, int room, int current, boolean snap) {
+        if (room == 0) return current;
+        int offset = target - EDGE;
+        if (snap) {
+            int start = Math.abs(offset), end = Math.abs(offset - room);
+            int center = Math.abs(offset - Math.round(room / 2f));
+            // Use the nearest guide when there isn't enough free space to separate their snap zones.
+            if (center <= SNAP && center <= Math.min(start, end)) return NORMAL / 2;
+            if (start <= SNAP && start <= end) return 0;
+            if (end <= SNAP) return NORMAL;
+        }
+        return Math.max(0, Math.min(NORMAL, Math.round(offset * (float) NORMAL / room)));
     }
 
     static int slotAt(int col, int row, boolean vertical) {

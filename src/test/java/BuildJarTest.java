@@ -23,7 +23,7 @@ public final class BuildJarTest {
         // The verifier inspects class headers; the build also checks a real compiled JAR.
         byte[] java8 = {(byte) 0xca, (byte) 0xfe, (byte) 0xba, (byte) 0xbe, 0, 0, 0, 52};
         for (String type : new String[] {"InvHud2Gtnh", "InvHud2Gtnh$Client", "HudGui", "HudGui$Factory", "HudSettings",
-            "HudRenderer", "InventoryLayout"}) {
+            "HudRenderer", "InventoryLayout", "PickupAnimation"}) {
             required.put("invhud2gtnh/" + type + ".class", java8);
         }
         write(jar, required);

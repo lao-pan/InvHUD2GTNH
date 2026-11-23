@@ -7,6 +7,7 @@ import cpw.mods.fml.common.event.FMLInitializationEvent;
 import cpw.mods.fml.common.event.FMLPreInitializationEvent;
 import cpw.mods.fml.common.eventhandler.SubscribeEvent;
 import cpw.mods.fml.common.gameevent.InputEvent;
+import cpw.mods.fml.common.gameevent.TickEvent;
 import cpw.mods.fml.relauncher.Side;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.inventory.GuiContainer;
@@ -50,6 +51,10 @@ public final class InvHud2Gtnh {
 
         @SubscribeEvent public void input(InputEvent.KeyInputEvent event) { handleKeys(); }
         @SubscribeEvent public void mouse(InputEvent.MouseInputEvent event) { handleKeys(); }
+
+        @SubscribeEvent public void tick(TickEvent.ClientTickEvent event) {
+            if (event.phase == TickEvent.Phase.END) renderer.tickPickup(settings);
+        }
 
         private void handleKeys() {
             Minecraft mc = Minecraft.func_71410_x();

@@ -23,15 +23,21 @@ public final class HudSettingsTest {
             if (inventory != null) old.get("inventory", "enabled", inventory).set(inventory.booleanValue());
             old.get("inventory", "scaleIndex", 2).set(2);
             old.get("inventory", "compact", true).set(true);
+            old.get("inventory", "slotOpacityIndex", 4).set(4);
             old.save();
 
             boolean enabled = !Boolean.FALSE.equals(general) && !Boolean.FALSE.equals(inventory);
             HudSettings settings = new HudSettings(path);
             check(settings.enabled == enabled, path + ": wrong legacy visibility");
-            check(settings.scale == 1, path + ": old compact scale was not migrated");
+            check(settings.scalePercent == 100, path + ": old compact scale was not migrated");
+            check(settings.opacityPercent == 100, path + ": old opacity was not migrated");
+            check(settings.iconScalePercent == 100, path + ": item icons should default to full size");
             expectKey(new Configuration(path), "general", "hudEnabled", enabled);
 
-            settings.opacity = 1;
+            settings.animate = false;
+            settings.opacityPercent = 23;
+            settings.scalePercent = 49;
+            settings.iconScalePercent = 64;
             settings.save();
             Configuration saved = new Configuration(path);
             expectKey(saved, "general", "enabled", general);
@@ -41,19 +47,54 @@ public final class HudSettingsTest {
             settings.save();
             HudSettings reloaded = new HudSettings(path);
             check(reloaded.enabled != enabled, path + ": legacy keys overrode the new key");
-            check(reloaded.opacity == 1 && reloaded.scale == 1, path + ": unrelated settings were not preserved");
+            check(reloaded.opacityPercent == 23 && reloaded.scalePercent == 49 && reloaded.iconScalePercent == 64,
+                path + ": precise values were not preserved");
+            check(!reloaded.animate, "Pickup animation toggle was not saved");
+            check(reloaded.useSchematic(), "49% should show the schematic");
+            reloaded.scalePercent = 50;
+            check(!reloaded.useSchematic(), "50% should show real slots");
             saved = new Configuration(path);
+            check(saved.get("inventory", "scaleIndex", -1).getInt() == 2, "Legacy scale index was rewritten");
+            check(saved.get("inventory", "slotOpacityIndex", -1).getInt() == 4, "Legacy opacity index was rewritten");
             expectKey(saved, "general", "enabled", general);
             expectKey(saved, "inventory", "enabled", inventory);
         }
 
+        File indexedPath = new File(home, "grid-index.cfg");
+        Configuration indexed = new Configuration(indexedPath);
+        indexed.get("inventory", "gridScaleIndex", 3).set(3);
+        indexed.get("inventory", "scaleIndex", 0).set(0);
+        indexed.get("inventory", "compact", true).set(true);
+        indexed.save();
+        check(new HudSettings(indexedPath).scalePercent == 150, "Grid scale index must take precedence over compact");
+
         File freshPath = new File(home, "fresh.cfg");
-        check(new HudSettings(freshPath).enabled, "Fresh config should enable the HUD");
+        HudSettings defaults = new HudSettings(freshPath);
+        check(defaults.enabled, "Fresh config should enable the HUD");
+        check(defaults.scalePercent == 100 && defaults.opacityPercent == 75 && defaults.iconScalePercent == 100,
+            "Fresh config defaults should match the old appearance");
         Configuration fresh = new Configuration(freshPath);
         expectKey(fresh, "general", "hudEnabled", true);
         expectKey(fresh, "general", "enabled", null);
         expectKey(fresh, "inventory", "enabled", null);
-        System.out.println("HUD settings migration checks passed");
+        check(!fresh.hasKey("inventory", "gridScaleIndex") && !fresh.hasKey("inventory", "slotOpacityIndex"),
+            "Fresh config contains obsolete keys");
+
+        fresh.get("inventory", "gridScalePercent", -1).set(-1);
+        fresh.get("inventory", "slotOpacityPercent", 101).set(101);
+        fresh.get("inventory", "iconScalePercent", 200).set(200);
+        fresh.save();
+        HudSettings clamped = new HudSettings(freshPath);
+        check(clamped.scalePercent == 10 && clamped.opacityPercent == 100 && clamped.iconScalePercent == 100,
+            "Out-of-range values weren't clamped");
+        clamped.scalePercent = 300;
+        clamped.opacityPercent = 0;
+        clamped.iconScalePercent = 25;
+        clamped.save();
+        HudSettings endpoints = new HudSettings(freshPath);
+        check(endpoints.scalePercent == 300 && endpoints.opacityPercent == 0 && endpoints.iconScalePercent == 25,
+            "Slider endpoints weren't preserved");
+        System.out.println("HUD settings migration and range checks passed");
     }
 
     private static void expectKey(Configuration config, String category, String key, Boolean expected) {

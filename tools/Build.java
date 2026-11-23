@@ -26,7 +26,7 @@ public final class Build {
         "META-INF/MANIFEST.MF", "LICENSE", "mcmod.info", "version.properties",
         "invhud2gtnh/InvHud2Gtnh.class", "invhud2gtnh/InvHud2Gtnh$Client.class",
         "invhud2gtnh/HudGui.class", "invhud2gtnh/HudGui$Factory.class", "invhud2gtnh/HudRenderer.class",
-        "invhud2gtnh/HudSettings.class", "invhud2gtnh/InventoryLayout.class",
+        "invhud2gtnh/HudSettings.class", "invhud2gtnh/InventoryLayout.class", "invhud2gtnh/PickupAnimation.class",
         "assets/invhud2gtnh/lang/en_US.lang", "assets/invhud2gtnh/lang/zh_CN.lang");
     private static final Dependency MINECRAFT = new Dependency("minecraft-1.7.10-client.jar",
         "https://launcher.mojang.com/v1/objects/e80d9b3bf5085002218d4be59e668bac718abbc6/client.jar",
@@ -66,8 +66,10 @@ public final class Build {
         String dependencies = String.join(java.io.File.pathSeparator, FORGE.fetch().toString(), GUAVA.fetch().toString());
         run("javac", "--release", "8", "-Xlint:-options", "-encoding", "UTF-8", "-cp", dependencies, "-d", dest.toString(),
             "src/main/java/invhud2gtnh/InventoryLayout.java", "src/main/java/invhud2gtnh/HudSettings.java",
+            "src/main/java/invhud2gtnh/PickupAnimation.java", "src/test/java/invhud2gtnh/PickupAnimationTest.java",
             "src/test/java/invhud2gtnh/InventoryLayoutTest.java", "src/test/java/invhud2gtnh/HudSettingsTest.java");
         run("java", "-cp", dest.toString(), "invhud2gtnh.InventoryLayoutTest");
+        run("java", "-cp", dest.toString(), "invhud2gtnh.PickupAnimationTest");
         run("java", "-cp", dest + java.io.File.pathSeparator + dependencies, "invhud2gtnh.HudSettingsTest", dest.toString());
         run("javac", "--release", "17", "-encoding", "UTF-8", "-d", dest.toString(),
             "tools/Build.java", "src/test/java/BuildJarTest.java");

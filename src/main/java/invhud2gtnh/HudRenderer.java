@@ -31,7 +31,10 @@ final class HudRenderer extends Gui implements IResourceManagerReloadListener {
     private ResourceLocation steelTexture;
     private final Minecraft mc;
     private final RenderItem items = new RenderItem();
+    private final PickupAnimation<ItemStack> pickup = new PickupAnimation<>(stack -> stack.field_77994_a,
+        stack -> stack.field_77992_b, (a, b) -> a.func_77969_a(b) && ItemStack.func_77970_a(a, b), ItemStack::func_77944_b);
     private final Set<Item> failedWorldItems = Collections.newSetFromMap(new IdentityHashMap<>());
+    private final Set<Item> failedPreviewItems = Collections.newSetFromMap(new IdentityHashMap<>());
     private final Set<Item> failedMenuItems = Collections.newSetFromMap(new IdentityHashMap<>());
     private ItemStack[] samples;
 
@@ -45,6 +48,7 @@ final class HudRenderer extends Gui implements IResourceManagerReloadListener {
 
     @Override public void func_110549_a(IResourceManager resources) {
         failedWorldItems.clear();
+        failedPreviewItems.clear();
         failedMenuItems.clear();
         // Reference the active pack at runtime; the mod does not redistribute GregTech textures.
         try (InputStream stream = resources.func_110536_a(STEEL).func_110527_b()) {
@@ -56,15 +60,27 @@ final class HudRenderer extends Gui implements IResourceManagerReloadListener {
 
     boolean hasSteelTexture() { return steelTexture != null; }
 
+    void tickPickup(HudSettings settings) {
+        if (!settings.enabled || !settings.animate || mc.field_71439_g == null || mc.field_71462_r != null) {
+            pickup.reset();
+            return;
+        }
+        pickup.tick(mc.field_71439_g, mc.field_71439_g.field_71071_by.field_70462_a);
+    }
+
     InventoryLayout draw(HudSettings s, int width, int height, float partialTicks, boolean preview) {
         boolean inWorld = mc.field_71439_g != null;
         if (!preview && !inWorld) return null;
-        ItemStack[] stacks = preview ? sampleStacks() : mc.field_71439_g.field_71071_by.field_70462_a;
-        if (!preview && (s.hideEmpty || s.opacity() == 0) && isEmpty(stacks)) return null;
         final int cols = s.vertical ? 3 : 9;
         final int rows = s.vertical ? 9 : 3;
         InventoryLayout box = new InventoryLayout(width, height, s.scale(), s.x, s.y, s.vertical);
-        Set<Item> failedItems = inWorld ? failedWorldItems : failedMenuItems;
+        if (preview && s.useSchematic()) {
+            drawSchematic(box, cols, rows);
+            return box;
+        }
+        ItemStack[] stacks = inWorld ? mc.field_71439_g.field_71071_by.field_70462_a : sampleStacks();
+        if (!preview && (s.hideEmpty || s.opacityPercent == 0) && isEmpty(stacks)) return null;
+        Set<Item> failedItems = !preview ? failedWorldItems : inWorld ? failedPreviewItems : failedMenuItems;
         int attribDepth = GL11.glGetInteger(GL11.GL_ATTRIB_STACK_DEPTH);
         int modelviewDepth = GL11.glGetInteger(GL11.GL_MODELVIEW_STACK_DEPTH);
         float itemZ = items.field_77023_b;
@@ -77,8 +93,8 @@ final class HudRenderer extends Gui implements IResourceManagerReloadListener {
             GL11.glScalef(box.scale, box.scale, 1);
             GL11.glDisable(GL11.GL_DEPTH_TEST);
             GL11.glDisable(GL11.GL_LIGHTING);
-            if (s.opacity() > 0) drawSlots(cols, rows, s.opacity());
-            if (preview) drawGuide(cols * InventoryLayout.CELL, rows * InventoryLayout.CELL);
+            if (s.opacityPercent > 0) drawSlots(cols, rows, s.opacityPercent);
+            if (preview) drawGuide(0, 0, cols * InventoryLayout.CELL, rows * InventoryLayout.CELL);
             GL11.glEnable(GL11.GL_DEPTH_TEST);
             GL11.glEnable(RESCALE_NORMAL);
             RenderHelper.func_74520_c();
@@ -89,9 +105,10 @@ final class HudRenderer extends Gui implements IResourceManagerReloadListener {
                     if (stack == null || stack.field_77994_a <= 0) continue;
                     Item item = stack.func_77973_b();
                     if (item == null || failedItems.contains(item)) continue;
-                    float motion = !preview && s.animate ? stack.field_77992_b - partialTicks : 0;
+                    float motion = !preview && s.animate ? pickup.remaining(slot, stack, partialTicks) : 0;
                     try {
-                        drawItem(stack, col * InventoryLayout.CELL + 1, row * InventoryLayout.CELL + 1, motion, inWorld);
+                        drawItem(stack, col * InventoryLayout.CELL + 1, row * InventoryLayout.CELL + 1,
+                            s.iconScale(), motion, inWorld);
                     } catch (RuntimeException failure) {
                         itemFailed = true;
                         failedItems.add(item);
@@ -153,22 +170,45 @@ final class HudRenderer extends Gui implements IResourceManagerReloadListener {
         GL11.glDisable(GL11.GL_BLEND);
     }
 
-    private static void drawGuide(int width, int height) {
-        func_73734_a(-2, -2, width + 2, -1, GUIDE);
-        func_73734_a(-2, height + 1, width + 2, height + 2, GUIDE);
-        func_73734_a(-2, -1, -1, height + 1, GUIDE);
-        func_73734_a(width + 1, -1, width + 2, height + 1, GUIDE);
+    private static void drawGuide(int x, int y, int width, int height) {
+        int right = x + width, bottom = y + height;
+        func_73734_a(x - 2, y - 2, right + 2, y - 1, GUIDE);
+        func_73734_a(x - 2, bottom + 1, right + 2, bottom + 2, GUIDE);
+        func_73734_a(x - 2, y - 1, x - 1, bottom + 1, GUIDE);
+        func_73734_a(right + 1, y - 1, right + 2, bottom + 1, GUIDE);
     }
 
-    private void drawItem(ItemStack stack, int x, int y, float motion, boolean inWorld) {
-        boolean pop = motion > 0;
-        if (pop) {
-            float factor = 1 + Math.min(5f, motion) * .025f;
-            GL11.glPushMatrix();
-            GL11.glTranslatef(x + 8, y + 8, 0);
-            GL11.glScalef(factor, factor, 1);
-            GL11.glTranslatef(-x - 8, -y - 8, 0);
+    private static void drawSchematic(InventoryLayout box, int cols, int rows) {
+        // Screen-space lines stay legible at 10%; avoid crowding the smallest footprint with cells.
+        int right = box.x + box.w, bottom = box.y + box.h;
+        func_73734_a(box.x, box.y, right, bottom, 0xb02b5961);
+        if (box.w >= cols * 3 && box.h >= rows * 3) {
+            for (int col = 1; col < cols; col++) {
+                int x = box.x + Math.round(box.w * col / (float) cols);
+                func_73734_a(x, box.y, x + 1, bottom, 0xb0a2c8c8);
+            }
+            for (int row = 1; row < rows; row++) {
+                int y = box.y + Math.round(box.h * row / (float) rows);
+                func_73734_a(box.x, y, right, y + 1, 0xb0a2c8c8);
+            }
         }
+        drawGuide(box.x, box.y, box.w, box.h);
+    }
+
+    private void drawItem(ItemStack stack, int x, int y, float iconScale, float motion, boolean inWorld) {
+        boolean scaled = iconScale != 1f;
+        if (scaled) pushItemScale(x + 8, y + 8, iconScale, iconScale);
+        try {
+            drawIcon(stack, x, y, motion, inWorld);
+            items.func_94148_a(mc.field_71466_p, mc.func_110434_K(), stack, x, y, null);
+        } finally {
+            if (scaled) popItemScale();
+        }
+    }
+
+    private void drawIcon(ItemStack stack, int x, int y, float motion, boolean inWorld) {
+        boolean pop = motion > 0;
+        if (pop) pushItemScale(x + 8, y + 12, PickupAnimation.horizontal(motion), PickupAnimation.vertical(motion));
         try {
             GL11.glColor4f(1, 1, 1, 1);
             if (!inWorld) {
@@ -176,12 +216,21 @@ final class HudRenderer extends Gui implements IResourceManagerReloadListener {
                 items.func_77015_a(mc.field_71466_p, mc.func_110434_K(), stack, x, y);
             } else items.func_82406_b(mc.field_71466_p, mc.func_110434_K(), stack, x, y);
         } finally {
-            if (pop) {
-                GL11.glMatrixMode(GL11.GL_MODELVIEW);
-                GL11.glPopMatrix();
-            }
+            if (pop) popItemScale();
         }
-        items.func_94148_a(mc.field_71466_p, mc.func_110434_K(), stack, x, y, null);
+    }
+
+    private static void pushItemScale(int pivotX, int pivotY, float scaleX, float scaleY) {
+        GL11.glMatrixMode(GL11.GL_MODELVIEW);
+        GL11.glPushMatrix();
+        GL11.glTranslatef(pivotX, pivotY, 0);
+        GL11.glScalef(scaleX, scaleY, 1);
+        GL11.glTranslatef(-pivotX, -pivotY, 0);
+    }
+
+    private static void popItemScale() {
+        GL11.glMatrixMode(GL11.GL_MODELVIEW);
+        GL11.glPopMatrix();
     }
 
     private static void logItemFailure(Item item, RuntimeException failure) {

@@ -10,6 +10,7 @@ invhud2gtnh.horizontal=横排
 invhud2gtnh.vertical=竖排
 invhud2gtnh.scale=缩放
 invhud2gtnh.opacity=槽位不透明度
+invhud2gtnh.icons=物品图标
 invhud2gtnh.hideempty=空时隐藏
 invhud2gtnh.animation=拾取动画
 invhud2gtnh.debug=F3 时显示
