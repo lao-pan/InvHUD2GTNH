@@ -1,13 +1,22 @@
 package invhud2gtnh;
 
+import net.minecraft.item.Item;
+import net.minecraft.item.ItemStack;
+
 public final class InventoryLayoutTest {
     public static void main(String[] args) {
-        for (int row = 0; row < 3; row++) for (int col = 0; col < 9; col++) {
-            int expected = 9 + row * 9 + col;
-            equal(expected, InventoryLayout.slotAt(col, row, false));
-            equal(expected, InventoryLayout.slotAt(2 - row, col, true));
-        }
         InventoryLayout wide = new InventoryLayout(512, 320, 1, 10000, 0, false);
+        InventoryLayout rotated = new InventoryLayout(512, 320, 1, 10000, 0, true);
+        equal(9, wide.cols);
+        equal(3, wide.rows);
+        equal(3, rotated.cols);
+        equal(9, rotated.rows);
+        checkSlots(wide);
+        checkSlots(rotated);
+        for (int row = 0; row < wide.rows; row++) for (int col = 0; col < wide.cols; col++) {
+            equal(9 + row * 9 + col, wide.slotAt(col, row));
+            equal(wide.slotAt(col, row), rotated.slotAt(wide.rows - 1 - row, col));
+        }
         equal(162, wide.w);
         equal(54, wide.h);
         equal(506, wide.x + wide.w);
@@ -34,7 +43,42 @@ public final class InventoryLayoutTest {
         equal(90, tall.h);
         equal(3456, tall.anchorY(-10, 3456, true));
         if (tall.x + tall.w > 94) throw new AssertionError("Scaled panel exceeds screen");
-        System.out.println("Inventory layout checks passed");
+        checkFailedVariants();
+        System.out.println("Inventory layout and HUD item failure checks passed");
+    }
+
+    private static void checkFailedVariants() {
+        // A null item is a shared identity for this unit test; no Minecraft registry or GL context is needed.
+        ItemStack failed = new ItemStack((Item) null, 1, 4);
+        ItemStack sameVariant = new ItemStack((Item) null, 32, 4);
+        sameVariant.field_77992_b = 3;
+        ItemStack otherVariant = new ItemStack((Item) null, 1, 5);
+        HudRenderer.FailedItems world = new HudRenderer.FailedItems();
+        HudRenderer.FailedItems preview = new HudRenderer.FailedItems();
+        HudRenderer.FailedItems menu = new HudRenderer.FailedItems();
+        if (world.contains(failed)) throw new AssertionError("A variant must not be skipped before its first failure");
+        world.add(failed);
+        if (!world.contains(sameVariant)) throw new AssertionError("Count and pickup timer do not change the failed variant");
+        if (world.contains(otherVariant)) throw new AssertionError("Other metadata must not be skipped");
+        if (preview.contains(sameVariant) || menu.contains(sameVariant)) {
+            throw new AssertionError("Render contexts must keep independent failure lists");
+        }
+        failed.func_77964_b(5);
+        if (!world.contains(sameVariant) || world.contains(failed)) throw new AssertionError("Failure keys must be snapshots");
+        world.clear();
+        if (world.contains(sameVariant)) throw new AssertionError("Clearing failures must allow the variant to render again");
+    }
+
+    private static void checkSlots(InventoryLayout layout) {
+        boolean[] seen = new boolean[36];
+        for (int row = 0; row < layout.rows; row++) for (int col = 0; col < layout.cols; col++) {
+            int slot = layout.slotAt(col, row);
+            if (slot < 9 || slot >= seen.length || seen[slot]) throw new AssertionError("Invalid or repeated slot " + slot);
+            seen[slot] = true;
+        }
+        for (int slot = 9; slot < seen.length; slot++) {
+            if (!seen[slot]) throw new AssertionError("Missing slot " + slot);
+        }
     }
 
     private static void equal(int expected, int actual) {

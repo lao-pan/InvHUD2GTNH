@@ -68,6 +68,20 @@ public final class HudSettingsTest {
         indexed.save();
         check(new HudSettings(indexedPath).scalePercent == 150, "Grid scale index must take precedence over compact");
 
+        for (boolean compact : new boolean[] {false, true}) {
+            File path = new File(home, "invalid-grid-index-" + compact + ".cfg");
+            Configuration old = new Configuration(path);
+            old.get("inventory", "scaleIndex", 3).set(3);
+            old.get("inventory", "gridScaleIndex", 1).set("abc");
+            if (compact) old.get("inventory", "compact", true).set(true);
+            old.save();
+            check(new HudSettings(path).scalePercent == 150, path + ": invalid grid index must use raw scaleIndex");
+            Configuration saved = new Configuration(path);
+            check("abc".equals(saved.getCategory("inventory").get("gridScaleIndex").getString()),
+                "Invalid legacy grid scale index was rewritten");
+            check(saved.get("inventory", "scaleIndex", -1).getInt() == 3, "Legacy scale index was rewritten");
+        }
+
         File freshPath = new File(home, "fresh.cfg");
         HudSettings defaults = new HudSettings(freshPath);
         check(defaults.enabled, "Fresh config should enable the HUD");

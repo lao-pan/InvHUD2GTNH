@@ -4,9 +4,10 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.PrintWriter;
 import java.io.StringWriter;
-import java.util.Collections;
+import java.util.ArrayList;
 import java.util.IdentityHashMap;
-import java.util.Set;
+import java.util.List;
+import java.util.Map;
 import cpw.mods.fml.common.FMLLog;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Gui;
@@ -33,9 +34,9 @@ final class HudRenderer extends Gui implements IResourceManagerReloadListener {
     private final RenderItem items = new RenderItem();
     private final PickupAnimation<ItemStack> pickup = new PickupAnimation<>(stack -> stack.field_77994_a,
         stack -> stack.field_77992_b, (a, b) -> a.func_77969_a(b) && ItemStack.func_77970_a(a, b), ItemStack::func_77944_b);
-    private final Set<Item> failedWorldItems = Collections.newSetFromMap(new IdentityHashMap<>());
-    private final Set<Item> failedPreviewItems = Collections.newSetFromMap(new IdentityHashMap<>());
-    private final Set<Item> failedMenuItems = Collections.newSetFromMap(new IdentityHashMap<>());
+    private final FailedItems failedWorldItems = new FailedItems();
+    private final FailedItems failedPreviewItems = new FailedItems();
+    private final FailedItems failedMenuItems = new FailedItems();
     private ItemStack[] samples;
 
     HudRenderer(Minecraft minecraft) {
@@ -71,16 +72,14 @@ final class HudRenderer extends Gui implements IResourceManagerReloadListener {
     InventoryLayout draw(HudSettings s, int width, int height, float partialTicks, boolean preview) {
         boolean inWorld = mc.field_71439_g != null;
         if (!preview && !inWorld) return null;
-        final int cols = s.vertical ? 3 : 9;
-        final int rows = s.vertical ? 9 : 3;
         InventoryLayout box = new InventoryLayout(width, height, s.scale(), s.x, s.y, s.vertical);
         if (preview && s.useSchematic()) {
-            drawSchematic(box, cols, rows);
+            drawSchematic(box);
             return box;
         }
         ItemStack[] stacks = inWorld ? mc.field_71439_g.field_71071_by.field_70462_a : sampleStacks();
         if (!preview && (s.hideEmpty || s.opacityPercent == 0) && isEmpty(stacks)) return null;
-        Set<Item> failedItems = !preview ? failedWorldItems : inWorld ? failedPreviewItems : failedMenuItems;
+        FailedItems failedItems = !preview ? failedWorldItems : inWorld ? failedPreviewItems : failedMenuItems;
         int attribDepth = GL11.glGetInteger(GL11.GL_ATTRIB_STACK_DEPTH);
         int modelviewDepth = GL11.glGetInteger(GL11.GL_MODELVIEW_STACK_DEPTH);
         float itemZ = items.field_77023_b;
@@ -93,25 +92,25 @@ final class HudRenderer extends Gui implements IResourceManagerReloadListener {
             GL11.glScalef(box.scale, box.scale, 1);
             GL11.glDisable(GL11.GL_DEPTH_TEST);
             GL11.glDisable(GL11.GL_LIGHTING);
-            if (s.opacityPercent > 0) drawSlots(cols, rows, s.opacityPercent);
-            if (preview) drawGuide(0, 0, cols * InventoryLayout.CELL, rows * InventoryLayout.CELL);
+            if (s.opacityPercent > 0) drawSlots(box, s.opacityPercent);
+            if (preview) drawGuide(0, 0, box.cols * InventoryLayout.CELL, box.rows * InventoryLayout.CELL);
             GL11.glEnable(GL11.GL_DEPTH_TEST);
             GL11.glEnable(RESCALE_NORMAL);
             RenderHelper.func_74520_c();
-            slots: for (int row = 0; row < rows; row++) {
-                for (int col = 0; col < cols; col++) {
-                    int slot = InventoryLayout.slotAt(col, row, s.vertical);
+            slots: for (int row = 0; row < box.rows; row++) {
+                for (int col = 0; col < box.cols; col++) {
+                    int slot = box.slotAt(col, row);
                     ItemStack stack = slot < stacks.length ? stacks[slot] : null;
                     if (stack == null || stack.field_77994_a <= 0) continue;
                     Item item = stack.func_77973_b();
-                    if (item == null || failedItems.contains(item)) continue;
+                    if (item == null || failedItems.contains(stack)) continue;
                     float motion = !preview && s.animate ? pickup.remaining(slot, stack, partialTicks) : 0;
                     try {
                         drawItem(stack, col * InventoryLayout.CELL + 1, row * InventoryLayout.CELL + 1,
                             s.iconScale(), motion, inWorld);
                     } catch (RuntimeException failure) {
                         itemFailed = true;
-                        failedItems.add(item);
+                        failedItems.add(stack);
                         logItemFailure(item, failure);
                         // Don't draw other slots with state left behind by the failed renderer.
                         break slots;
@@ -138,10 +137,10 @@ final class HudRenderer extends Gui implements IResourceManagerReloadListener {
         return box;
     }
 
-    private void drawSlots(int cols, int rows, int opacity) {
+    private void drawSlots(InventoryLayout box, int opacity) {
         if (!hasSteelTexture()) {
             int a = (Math.round(opacity * 2.55f) << 24);
-            for (int row = 0; row < rows; row++) for (int col = 0; col < cols; col++) {
+            for (int row = 0; row < box.rows; row++) for (int col = 0; col < box.cols; col++) {
                 int x = col * InventoryLayout.CELL, y = row * InventoryLayout.CELL;
                 func_73734_a(x, y, x + InventoryLayout.CELL, y + 1, a | 0xd9dbe4);
                 func_73734_a(x, y + 1, x + 1, y + InventoryLayout.CELL, a | 0xc9cbd7);
@@ -158,7 +157,7 @@ final class HudRenderer extends Gui implements IResourceManagerReloadListener {
         GL11.glColor4f(1, 1, 1, opacity / 100f);
         Tessellator batch = Tessellator.field_78398_a;
         batch.func_78382_b();
-        for (int row = 0; row < rows; row++) for (int col = 0; col < cols; col++) {
+        for (int row = 0; row < box.rows; row++) for (int col = 0; col < box.cols; col++) {
             int x = col * InventoryLayout.CELL, y = row * InventoryLayout.CELL;
             batch.func_78374_a(x, y + InventoryLayout.CELL, 0, 0, 1);
             batch.func_78374_a(x + InventoryLayout.CELL, y + InventoryLayout.CELL, 0, 1, 1);
@@ -178,17 +177,17 @@ final class HudRenderer extends Gui implements IResourceManagerReloadListener {
         func_73734_a(right + 1, y - 1, right + 2, bottom + 1, GUIDE);
     }
 
-    private static void drawSchematic(InventoryLayout box, int cols, int rows) {
+    private static void drawSchematic(InventoryLayout box) {
         // Screen-space lines stay legible at 10%; avoid crowding the smallest footprint with cells.
         int right = box.x + box.w, bottom = box.y + box.h;
         func_73734_a(box.x, box.y, right, bottom, 0xb02b5961);
-        if (box.w >= cols * 3 && box.h >= rows * 3) {
-            for (int col = 1; col < cols; col++) {
-                int x = box.x + Math.round(box.w * col / (float) cols);
+        if (box.w >= box.cols * 3 && box.h >= box.rows * 3) {
+            for (int col = 1; col < box.cols; col++) {
+                int x = box.x + Math.round(box.w * col / (float) box.cols);
                 func_73734_a(x, box.y, x + 1, bottom, 0xb0a2c8c8);
             }
-            for (int row = 1; row < rows; row++) {
-                int y = box.y + Math.round(box.h * row / (float) rows);
+            for (int row = 1; row < box.rows; row++) {
+                int y = box.y + Math.round(box.h * row / (float) box.rows);
                 func_73734_a(box.x, y, right, y + 1, 0xb0a2c8c8);
             }
         }
@@ -236,7 +235,7 @@ final class HudRenderer extends Gui implements IResourceManagerReloadListener {
     private static void logItemFailure(Item item, RuntimeException failure) {
         StringWriter trace = new StringWriter();
         failure.printStackTrace(new PrintWriter(trace));
-        FMLLog.warning("InvHUD2GTNH: skipping item id %d in this HUD context until the next resource reload.%n%s",
+        FMLLog.warning("InvHUD2GTNH: skipping variant of item id %d in this HUD context until the next resource reload.%n%s",
             Item.func_150891_b(item), trace.toString());
     }
 
@@ -251,6 +250,25 @@ final class HudRenderer extends Gui implements IResourceManagerReloadListener {
             samples[19] = new ItemStack(Items.field_151161_ac);
         }
         return samples;
+    }
+
+    static final class FailedItems {
+        private final Map<Item, List<ItemStack>> variants = new IdentityHashMap<>();
+
+        boolean contains(ItemStack stack) {
+            List<ItemStack> failures = variants.get(stack.func_77973_b());
+            if (failures == null) return false;
+            for (ItemStack failed : failures) {
+                if (stack.func_77969_a(failed) && ItemStack.func_77970_a(stack, failed)) return true;
+            }
+            return false;
+        }
+
+        void add(ItemStack stack) {
+            variants.computeIfAbsent(stack.func_77973_b(), item -> new ArrayList<>()).add(stack.func_77946_l());
+        }
+
+        void clear() { variants.clear(); }
     }
 
     private static boolean isEmpty(ItemStack[] stacks) {

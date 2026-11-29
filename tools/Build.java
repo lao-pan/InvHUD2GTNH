@@ -1,7 +1,10 @@
+import java.io.BufferedInputStream;
+import java.io.DataInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
 import java.net.URLConnection;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -10,10 +13,13 @@ import java.security.MessageDigest;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Map;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
+import java.util.regex.Pattern;
 import java.util.zip.ZipFile;
 
 /** Minimal standalone build. Run with JDK 17+ from the repository root. */
@@ -25,7 +31,8 @@ public final class Build {
     private static final List<String> REQUIRED_JAR_ENTRIES = List.of(
         "META-INF/MANIFEST.MF", "LICENSE", "mcmod.info", "version.properties",
         "invhud2gtnh/InvHud2Gtnh.class", "invhud2gtnh/InvHud2Gtnh$Client.class",
-        "invhud2gtnh/HudGui.class", "invhud2gtnh/HudGui$Factory.class", "invhud2gtnh/HudRenderer.class",
+        "invhud2gtnh/HudGui.class", "invhud2gtnh/HudGui$Factory.class",
+        "invhud2gtnh/HudRenderer.class", "invhud2gtnh/HudRenderer$FailedItems.class",
         "invhud2gtnh/HudSettings.class", "invhud2gtnh/InventoryLayout.class", "invhud2gtnh/PickupAnimation.class",
         "assets/invhud2gtnh/lang/en_US.lang", "assets/invhud2gtnh/lang/zh_CN.lang");
     private static final Dependency MINECRAFT = new Dependency("minecraft-1.7.10-client.jar",
@@ -56,29 +63,14 @@ public final class Build {
             System.err.println("Usage: java tools/Build.java [build|test|check]");
             System.exit(2);
         }
-        if (!mode.equals("build")) test();
-        if (!mode.equals("test")) build();
+        String classpath = prepareClasspath();
+        Path classes = Files.createTempDirectory(BUILD, "classes-").toAbsolutePath();
+        compileSources(8, classpath, classes, Path.of("src/main/java"));
+        if (!mode.equals("build")) test(classes, classpath);
+        if (!mode.equals("test")) build(classes);
     }
 
-    private static void test() throws Exception {
-        Files.createDirectories(CACHE);
-        Path dest = Files.createTempDirectory(BUILD, "test-").toAbsolutePath();
-        String dependencies = String.join(java.io.File.pathSeparator, FORGE.fetch().toString(), GUAVA.fetch().toString());
-        run("javac", "--release", "8", "-Xlint:-options", "-encoding", "UTF-8", "-cp", dependencies, "-d", dest.toString(),
-            "src/main/java/invhud2gtnh/InventoryLayout.java", "src/main/java/invhud2gtnh/HudSettings.java",
-            "src/main/java/invhud2gtnh/PickupAnimation.java", "src/test/java/invhud2gtnh/PickupAnimationTest.java",
-            "src/test/java/invhud2gtnh/InventoryLayoutTest.java", "src/test/java/invhud2gtnh/HudSettingsTest.java");
-        run("java", "-cp", dest.toString(), "invhud2gtnh.InventoryLayoutTest");
-        run("java", "-cp", dest.toString(), "invhud2gtnh.PickupAnimationTest");
-        run("java", "-cp", dest + java.io.File.pathSeparator + dependencies, "invhud2gtnh.HudSettingsTest", dest.toString());
-        run("javac", "--release", "17", "-encoding", "UTF-8", "-d", dest.toString(),
-            "tools/Build.java", "src/test/java/BuildJarTest.java");
-        run("java", "-cp", dest.toString(), "BuildJarTest", dest.toString());
-    }
-
-    private static void build() throws Exception {
-        String version = Files.readString(Path.of("VERSION")).strip();
-        if (!version.matches("[0-9]+\\.[0-9]+\\.[0-9]+(?:-[A-Za-z0-9.-]+)?")) throw new IOException("Invalid VERSION");
+    private static String prepareClasspath() throws Exception {
         Files.createDirectories(CACHE);
         Path mapper = SPECIAL_SOURCE.fetch();
         Path archive = MAPPINGS.fetch();
@@ -88,13 +80,33 @@ public final class Build {
         }
         Path minecraft = remap(MINECRAFT.fetch(), "minecraft-srg.jar", mapper, mapping);
         Path forge = remap(FORGE.fetch(), "forge-srg.jar", mapper, mapping);
-        String classpath = String.join(java.io.File.pathSeparator, minecraft.toString(), forge.toString(),
+        return String.join(java.io.File.pathSeparator, minecraft.toString(), forge.toString(),
             LWJGL.fetch().toString(), OPENGL.fetch().toString());
-        Path classes = Files.createTempDirectory(BUILD, "classes-");
-        List<String> compile = new ArrayList<>(List.of("--release", "8", "-Xlint:-options", "-encoding", "UTF-8",
-            "-classpath", classpath, "-d", classes.toString()));
-        for (Path p : files(Path.of("src/main/java"))) if (p.toString().endsWith(".java")) compile.add(p.toString());
+    }
+
+    private static void compileSources(int release, String classpath, Path dest, Path sources, String... extra)
+        throws Exception {
+        List<String> compile = new ArrayList<>(List.of("--release", Integer.toString(release), "-Xlint:-options",
+            "-encoding", "UTF-8", "-classpath", classpath, "-d", dest.toString()));
+        for (Path p : files(sources)) if (p.toString().endsWith(".java")) compile.add(p.toString());
+        compile.addAll(Arrays.asList(extra));
         run("javac", compile.toArray(String[]::new));
+    }
+
+    private static void test(Path classes, String classpath) throws Exception {
+        Path dest = Files.createTempDirectory(BUILD, "test-").toAbsolutePath();
+        String dependencies = String.join(java.io.File.pathSeparator, classes.toString(), classpath, GUAVA.fetch().toString());
+        compileSources(17, dependencies, dest, Path.of("src/test/java"), "tools/Build.java");
+        String testClasspath = dest + java.io.File.pathSeparator + dependencies;
+        run("java", "-cp", testClasspath, "invhud2gtnh.InventoryLayoutTest");
+        run("java", "-cp", testClasspath, "invhud2gtnh.PickupAnimationTest");
+        run("java", "-cp", testClasspath, "invhud2gtnh.HudSettingsTest", dest.toString());
+        run("java", "-cp", dest.toString(), "BuildJarTest", dest.toString(), classes.toString());
+    }
+
+    private static void build(Path classes) throws Exception {
+        String version = Files.readString(Path.of("VERSION")).strip();
+        if (!version.matches("[0-9]+\\.[0-9]+\\.[0-9]+(?:-[A-Za-z0-9.-]+)?")) throw new IOException("Invalid VERSION");
         Path output = BUILD.resolve("libs/InvHUD2GTNH-" + version + ".jar");
         Files.createDirectories(output.getParent());
         Path temp = Files.createTempFile(output.getParent(), "invhud2gtnh-", ".tmp");
@@ -162,13 +174,8 @@ public final class Build {
                 var entry = entries.nextElement();
                 String name = entry.getName();
                 if (name.startsWith("invhud2gtnh/") && name.endsWith(".class")) {
-                    try (InputStream in = zip.getInputStream(entry)) {
-                        byte[] header = in.readNBytes(8);
-                        if (header.length != 8 || header[0] != (byte) 0xca || header[1] != (byte) 0xfe
-                            || header[2] != (byte) 0xba || header[3] != (byte) 0xbe) {
-                            throw new IOException("Invalid class file: " + name);
-                        }
-                        if (header[6] != 0 || header[7] != 52) throw new IOException("Expected Java 8: " + name);
+                    try (var in = new DataInputStream(new BufferedInputStream(zip.getInputStream(entry)))) {
+                        verifyClass(in, name);
                     }
                 } else if (!name.equals("mcmod.info") && !name.equals("META-INF/MANIFEST.MF") && !name.equals("LICENSE")
                     && !name.equals("version.properties") && !name.matches("assets/invhud2gtnh/lang/[A-Za-z_]+\\.lang")) {
@@ -180,12 +187,140 @@ public final class Build {
                     throw new IOException("Packaged LICENSE does not match the repository LICENSE");
                 }
             }
-            try (InputStream in = zip.getInputStream(zip.getEntry("mcmod.info"))) {
-                String meta = new String(in.readAllBytes(), StandardCharsets.UTF_8);
-                if (!meta.contains("\"version\": \"" + version + "\"") || !meta.contains("\"modid\": \"invhud2gtnh\"")) {
-                    throw new IOException("Invalid mod metadata");
+            try (InputStream in = zip.getInputStream(zip.getEntry("version.properties"))) {
+                String expected = "invhud2gtnh.version=" + version;
+                String actual = new String(in.readAllBytes(), StandardCharsets.US_ASCII);
+                if (!actual.equals(expected) && !actual.equals(expected + "\n")) {
+                    throw new IOException("Invalid version.properties");
                 }
             }
+            try (InputStream in = zip.getInputStream(zip.getEntry("mcmod.info"))) {
+                String meta = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(in.readAllBytes())).toString();
+                verifyMetadata(meta, version);
+            }
+        }
+    }
+
+    private static void verifyClass(DataInputStream in, String name) throws IOException {
+        byte[] header = in.readNBytes(8);
+        if (header.length != 8 || header[0] != (byte) 0xca || header[1] != (byte) 0xfe
+            || header[2] != (byte) 0xba || header[3] != (byte) 0xbe) {
+            throw new IOException("Invalid class file: " + name);
+        }
+        if (header[4] != 0 || header[5] != 0 || header[6] != 0 || header[7] != 52) {
+            throw new IOException("Expected Java 8: " + name);
+        }
+        try {
+            Constant[] pool = readConstantPool(in);
+            in.readUnsignedShort(); // access_flags
+            requireTag(pool, in.readUnsignedShort(), 7); // this_class
+            int superclass = in.readUnsignedShort();
+            if (superclass != 0) requireTag(pool, superclass, 7);
+            int interfaces = in.readUnsignedShort();
+            for (int i = 0; i < interfaces; i++) requireTag(pool, in.readUnsignedShort(), 7);
+            readMembers(in, pool); // fields
+            readMembers(in, pool); // methods
+            readAttributes(in, pool);
+            if (in.read() != -1) throw new IOException("Trailing class data");
+        } catch (IOException malformed) {
+            throw new IOException("Invalid class file: " + name, malformed);
+        }
+    }
+
+    private record Constant(int tag, int first, int second) {}
+
+    private static Constant[] readConstantPool(DataInputStream in) throws IOException {
+        Constant[] pool = new Constant[in.readUnsignedShort()];
+        for (int i = 1; i < pool.length; i++) {
+            int tag = in.readUnsignedByte();
+            int first = 0, second = 0;
+            switch (tag) {
+                case 1 -> in.readUTF(); // CONSTANT_Utf8 uses modified UTF-8.
+                case 3, 4 -> in.readInt();
+                case 5, 6 -> in.readLong();
+                case 7, 8, 16 -> first = in.readUnsignedShort();
+                case 9, 10, 11, 12, 18 -> {
+                    first = in.readUnsignedShort();
+                    second = in.readUnsignedShort();
+                }
+                case 15 -> {
+                    first = in.readUnsignedByte();
+                    second = in.readUnsignedShort();
+                }
+                default -> throw new IOException("Unknown constant pool tag: " + tag);
+            }
+            pool[i] = new Constant(tag, first, second);
+            if ((tag == 5 || tag == 6) && ++i >= pool.length) throw new IOException("Missing reserved constant pool slot");
+        }
+        for (Constant constant : pool) {
+            if (constant == null) continue;
+            int first = constant.first(), second = constant.second();
+            switch (constant.tag()) {
+                case 7, 8, 16 -> requireTag(pool, first, 1);
+                case 9, 10, 11 -> {
+                    requireTag(pool, first, 7);
+                    requireTag(pool, second, 12);
+                }
+                case 12 -> {
+                    requireTag(pool, first, 1);
+                    requireTag(pool, second, 1);
+                }
+                case 15 -> {
+                    switch (first) {
+                        case 1, 2, 3, 4 -> requireTag(pool, second, 9);
+                        case 5, 8 -> requireTag(pool, second, 10);
+                        case 6, 7 -> requireTag(pool, second, 10, 11);
+                        case 9 -> requireTag(pool, second, 11);
+                        default -> throw new IOException("Invalid method handle kind: " + first);
+                    }
+                }
+                case 18 -> requireTag(pool, second, 12); // first indexes BootstrapMethods, not the constant pool.
+            }
+        }
+        return pool;
+    }
+
+    private static void requireTag(Constant[] pool, int index, int... tags) throws IOException {
+        if (index > 0 && index < pool.length && pool[index] != null) {
+            for (int tag : tags) if (pool[index].tag() == tag) return;
+        }
+        throw new IOException("Invalid constant pool reference: " + index);
+    }
+
+    private static void readMembers(DataInputStream in, Constant[] pool) throws IOException {
+        int members = in.readUnsignedShort();
+        for (int i = 0; i < members; i++) {
+            in.readUnsignedShort(); // access_flags
+            requireTag(pool, in.readUnsignedShort(), 1); // name_index
+            requireTag(pool, in.readUnsignedShort(), 1); // descriptor_index
+            readAttributes(in, pool);
+        }
+    }
+
+    private static void readAttributes(DataInputStream in, Constant[] pool) throws IOException {
+        int attributes = in.readUnsignedShort();
+        for (int i = 0; i < attributes; i++) {
+            requireTag(pool, in.readUnsignedShort(), 1);
+            // Attribute payloads are length-delimited, including attributes unknown to Java 8.
+            in.skipNBytes(Integer.toUnsignedLong(in.readInt()));
+        }
+    }
+
+    private static void verifyMetadata(String meta, String version) throws IOException {
+        // This project's mcmod.info is an array containing one object with string-valued fields.
+        String ws = "[ \\t\\r\\n]*";
+        String string = "\"(?:[^\"\\\\\\x00-\\x1f]|\\\\(?:[\"\\\\/bfnrt]|u[0-9a-fA-F]{4}))*+\"";
+        String field = "\"([A-Za-z_][A-Za-z_0-9]*)\"" + ws + ":" + ws + "(" + string + ")";
+        String separator = ws + "," + ws;
+        if (!meta.matches(ws + "\\[" + ws + "\\{" + ws + field + "(?:" + separator + field + ")*"
+            + ws + "\\}" + ws + "\\]" + ws)) throw new IOException("Invalid mod metadata");
+        Map<String, String> fields = new HashMap<>();
+        var matcher = Pattern.compile(field).matcher(meta);
+        while (matcher.find()) {
+            if (fields.putIfAbsent(matcher.group(1), matcher.group(2)) != null) throw new IOException("Invalid mod metadata");
+        }
+        if (!"\"invhud2gtnh\"".equals(fields.get("modid")) || !("\"" + version + "\"").equals(fields.get("version"))) {
+            throw new IOException("Invalid mod metadata");
         }
     }
 

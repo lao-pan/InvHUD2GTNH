@@ -47,10 +47,12 @@ final class HudSettings {
     static int clamp(int v, int min, int max) { return Math.max(min, Math.min(v, max)); }
 
     private int legacyScale() {
-        if (file.hasKey("inventory", "gridScaleIndex")) {
-            return LEGACY_SCALES[legacyIndex("gridScaleIndex", 1, LEGACY_SCALES.length)];
-        }
         int index = legacyIndex("scaleIndex", 1, LEGACY_SCALES.length);
+        if (file.hasKey("inventory", "gridScaleIndex")) {
+            // Reading the property directly avoids Forge rewriting an unparseable legacy value.
+            int gridIndex = file.getCategory("inventory").get("gridScaleIndex").getInt(index);
+            return LEGACY_SCALES[clamp(gridIndex, 0, LEGACY_SCALES.length - 1)];
+        }
         if (file.hasKey("inventory", "compact") && bool("inventory", "compact", false)) index = Math.max(0, index - 1);
         return LEGACY_SCALES[index];
     }

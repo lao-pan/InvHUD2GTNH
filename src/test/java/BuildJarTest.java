@@ -2,6 +2,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.jar.JarEntry;
@@ -13,18 +14,19 @@ public final class BuildJarTest {
 
     public static void main(String[] args) throws Exception {
         Path jar = Path.of(args[0], "jar-validation-fixture.jar");
+        Path classes = Path.of(args[1]);
         Map<String, byte[]> required = new LinkedHashMap<>();
         required.put("META-INF/MANIFEST.MF", bytes("Manifest-Version: 1.0\r\n\r\n"));
         required.put("LICENSE", Files.readAllBytes(Path.of("LICENSE")));
-        required.put("mcmod.info", bytes("[{\"modid\": \"invhud2gtnh\", \"version\": \"" + VERSION + "\"}]"));
+        String metadata = Files.readString(Path.of("src/main/resources/mcmod.info")).replace("${version}", VERSION);
+        required.put("mcmod.info", bytes(metadata));
         required.put("version.properties", bytes("invhud2gtnh.version=" + VERSION));
         required.put("assets/invhud2gtnh/lang/en_US.lang", bytes("invhud2gtnh.on=On"));
         required.put("assets/invhud2gtnh/lang/zh_CN.lang", bytes("invhud2gtnh.on=开"));
-        // The verifier inspects class headers; the build also checks a real compiled JAR.
-        byte[] java8 = {(byte) 0xca, (byte) 0xfe, (byte) 0xba, (byte) 0xbe, 0, 0, 0, 52};
         for (String type : new String[] {"InvHud2Gtnh", "InvHud2Gtnh$Client", "HudGui", "HudGui$Factory", "HudSettings",
-            "HudRenderer", "InventoryLayout", "PickupAnimation"}) {
-            required.put("invhud2gtnh/" + type + ".class", java8);
+            "HudRenderer", "HudRenderer$FailedItems", "InventoryLayout", "PickupAnimation"}) {
+            String entry = "invhud2gtnh/" + type + ".class";
+            required.put(entry, Files.readAllBytes(classes.resolve(entry)));
         }
         write(jar, required);
         Build.verifyJar(jar, VERSION);
@@ -39,10 +41,31 @@ public final class BuildJarTest {
         invalid = new LinkedHashMap<>(required);
         invalid.put(MAIN, new byte[8]);
         reject(jar, invalid, "Invalid class file: " + MAIN);
+        byte[] java8 = required.get(MAIN);
         byte[] java17 = java8.clone();
         java17[7] = 61;
         invalid.put(MAIN, java17);
         reject(jar, invalid, "Expected Java 8: " + MAIN);
+        rejectClass(jar, required, Arrays.copyOf(java8, 8), "header only");
+        rejectClass(jar, required, Arrays.copyOf(java8, java8.length - 1), "truncated class");
+        rejectClass(jar, required, Arrays.copyOf(java8, java8.length + 1), "trailing data");
+        byte[] badConstant = java8.clone();
+        badConstant[10] = 0; // The first constant pool tag follows the header and two-byte pool count.
+        rejectClass(jar, required, badConstant, "unknown constant pool tag");
+
+        invalid = new LinkedHashMap<>(required);
+        invalid.put("version.properties", bytes("invhud2gtnh.version=99.0.0"));
+        reject(jar, invalid, "Invalid version.properties");
+        invalid.put("version.properties", bytes("invhud2gtnh.version=" + VERSION + "\nextra=value\n"));
+        reject(jar, invalid, "Invalid version.properties");
+        invalid = new LinkedHashMap<>(required);
+        invalid.put("mcmod.info", bytes(metadata.stripTrailing() + " trailing junk"));
+        reject(jar, invalid, "Invalid mod metadata");
+        invalid.put("mcmod.info", bytes(metadata.replaceFirst(",(?=\\s*\"mcversion\")", "")));
+        reject(jar, invalid, "Invalid mod metadata");
+        invalid.put("mcmod.info", bytes(metadata.replace(VERSION, "99.0.0")));
+        reject(jar, invalid, "Invalid mod metadata");
+
         invalid = new LinkedHashMap<>(required);
         invalid.put("unexpected.jar", bytes("third-party binary"));
         reject(jar, invalid, "Unreviewed JAR entry: unexpected.jar");
@@ -50,6 +73,16 @@ public final class BuildJarTest {
         invalid.put("LICENSE", bytes("wrong license"));
         reject(jar, invalid, "Packaged LICENSE does not match the repository LICENSE");
         System.out.println("JAR validation checks passed");
+    }
+
+    private static void rejectClass(Path jar, Map<String, byte[]> entries, byte[] data, String caseName) throws IOException {
+        var invalid = new LinkedHashMap<>(entries);
+        invalid.put(MAIN, data);
+        try {
+            reject(jar, invalid, "Invalid class file: " + MAIN);
+        } catch (AssertionError failure) {
+            throw new AssertionError(caseName, failure);
+        }
     }
 
     private static void reject(Path jar, Map<String, byte[]> entries, String message) throws IOException {

@@ -7,13 +7,17 @@ final class InventoryLayout {
     private static final int EDGE = 6;
     private static final int SNAP = 6;
 
-    final int x, y, w, h;
+    final int x, y, w, h, cols, rows;
     final float scale;
     private final int roomX, roomY;
+    private final boolean vertical;
 
     InventoryLayout(int width, int height, float preferredScale, int anchorX, int anchorY, boolean vertical) {
-        int unscaledW = (vertical ? 3 : 9) * CELL;
-        int unscaledH = (vertical ? 9 : 3) * CELL;
+        this.vertical = vertical;
+        cols = vertical ? 3 : 9;
+        rows = vertical ? 9 : 3;
+        int unscaledW = cols * CELL;
+        int unscaledH = rows * CELL;
         scale = Math.min(preferredScale, Math.min(Math.max(1, width - 2 * EDGE) / (float) unscaledW,
             Math.max(1, height - 2 * EDGE) / (float) unscaledH));
         w = Math.round(unscaledW * scale);
@@ -45,8 +49,8 @@ final class InventoryLayout {
         return Math.max(0, Math.min(NORMAL, Math.round(offset * (float) NORMAL / room)));
     }
 
-    static int slotAt(int col, int row, boolean vertical) {
+    int slotAt(int col, int row) {
         // Storage starts at index 9; indices 0–8 are the hotbar. The tall grid rotates clockwise.
-        return vertical ? (3 - col) * 9 + row : 9 + row * 9 + col;
+        return vertical ? (cols - col) * rows + row : 9 + row * cols + col;
     }
 }
